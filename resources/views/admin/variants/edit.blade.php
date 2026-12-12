@@ -111,7 +111,20 @@
                     <input type="number" name="stock_on_hand" required min="0"
                            value="{{ old('stock_on_hand', $variant->stock_on_hand) }}"
                            class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                    <p class="mt-1 text-xs text-gray-500">Perubahan stok akan dicatat secara otomatis di riwayat stok (keluar/masuk) dengan alasan yang Anda berikan di bawah.</p>
                     @error('stock_on_hand')
+                        <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Alasan Perubahan Stok</label>
+                    <input type="text" name="stock_reason"
+                           value="{{ old('stock_reason') }}"
+                           placeholder="Contoh: Koreksi stok fisik, retur pelanggan, barang rusak"
+                           class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                    <p class="mt-1 text-xs text-gray-500">Wajib diisi jika nilai stok diubah.</p>
+                    @error('stock_reason')
                         <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
                     @enderror
                 </div>

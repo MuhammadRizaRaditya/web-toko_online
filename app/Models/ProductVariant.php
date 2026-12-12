@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class ProductVariant extends Model
 {
@@ -149,18 +150,50 @@ class ProductVariant extends Model
         $movementType = $delta > 0 ? 'adjustment_in' : 'adjustment_out';
 
         DB::transaction(function () use ($delta, $movementType, $reason, $actorId, $referenceType, $referenceId) {
-            $this->increment('stock_on_hand', $delta);
-
-            StockMovement::create([
-                'variant_id' => $this->id,
-                'movement_type' => $movementType,
-                'quantity_delta' => $delta,
-                'reason' => $reason,
-                'actor_user_id' => $actorId,
-                'reference_type' => $referenceType,
-                'reference_id' => $referenceId,
-            ]);
+            $variant = static::where('id', $this->id)->lockForUpdate()->firstOrFail();
+            $variant->applyStockAdjustment(
+                $delta,
+                $movementType,
+                $reason,
+                $actorId,
+                $referenceType,
+                $referenceId
+            );
         });
+    }
+
+    /**
+     * Terapkan penyesuaian stok asalkan baris varian sudah dikunci di dalam transaksi
+     * (panggilan dari adjustStock atau dari controller update yang menangani own transaksi).
+     */
+    public function applyStockAdjustment(int $delta, string $movementType, string $reason, ?int $actorId = null, string $referenceType = 'adjustment', ?int $referenceId = null): void
+    {
+        $newStock = $this->stock_on_hand + $delta;
+        $reserved = (int) $this->stock_reserved;
+
+        if ($newStock < 0) {
+            throw ValidationException::withMessages([
+                'stock_on_hand' => 'Stok tidak boleh kurang dari nol (stok akhir akan menjadi '.$newStock.').',
+            ]);
+        }
+
+        if ($newStock < $reserved) {
+            throw ValidationException::withMessages([
+                'stock_on_hand' => 'Stok tidak boleh kurang dari jumlah yang sedang direservasi ('.$reserved.').',
+            ]);
+        }
+
+        $this->increment('stock_on_hand', $delta);
+
+        StockMovement::create([
+            'variant_id' => $this->id,
+            'movement_type' => $movementType,
+            'quantity_delta' => $delta,
+            'reason' => $reason,
+            'actor_user_id' => $actorId,
+            'reference_type' => $referenceType,
+            'reference_id' => $referenceId,
+        ]);
     }
 
     public function scopeActive($query)

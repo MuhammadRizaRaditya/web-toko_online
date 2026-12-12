@@ -129,6 +129,11 @@
                                            class="btn btn-sm btn-outline">Detail</a>
                                         <a href="{{ route('admin.variants.edit', $variant) }}"
                                            class="btn btn-sm btn-primary">Edit</a>
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline"
+                                                @click="openStockModal({{ $variant->id }}, {{ $variant->stock_on_hand }}, {{ $variant->stock_reserved }})">
+                                            Ubah Stok
+                                        </button>
                                     </div>
                                 </td>
                             </tr>
@@ -142,5 +147,94 @@
                 {{ $variants->links() }}
             </div>
         @endif
+    </div>
+
+    <!-- Modal Ubah Stok Cepat -->
+    <div x-data="{
+        variantId: null,
+        mode: 'delta',
+        currentStock: 0,
+        reserved: 0,
+        available: 0,
+        delta: '',
+        targetStock: '',
+        reason: '',
+        open(id, onHand, reserved) {
+            this.variantId = id;
+            this.currentStock = onHand;
+            this.reserved = reserved;
+            this.available = onHand - reserved;
+            this.mode = 'delta';
+            this.delta = '';
+            this.targetStock = '';
+            this.reason = '';
+        },
+        close() { this.variantId = null; },
+    }" x-cloak style="display: none;">
+        <div x-show="variantId !== null"
+             x-transition:enter="transition ease-out duration-200"
+             x-transition:enter-start="opacity-0"
+             x-transition:enter-end="opacity-100"
+             x-transition:leave="transition ease-in duration-150"
+             x-transition:leave-start="opacity-100"
+             x-transition:leave-end="opacity-0"
+             class="fixed inset-0 z-50 flex items-center justify-center p-4 md:p-6">
+            <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" x-on:click="close()"></div>
+
+            <div class="relative w-full max-w-md bg-white rounded-lg shadow-xl p-6">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-lg font-semibold text-gray-900">Ubah Stok Varian</h3>
+                    <button type="button" @click="close()" class="text-gray-400 hover:text-gray-600">&times;</button>
+                </div>
+
+                <p class="text-sm text-gray-500 mb-4">
+                    Stok saat ini: <span class="font-medium text-gray-900" x-text="currentStock"></span> |
+                    Direservasi: <span class="font-medium text-gray-900" x-text="reserved"></span> |
+                    Tersedia: <span class="font-medium text-gray-900" x-text="available"></span>
+                </p>
+
+                <form method="POST" action="#"
+                      x-bind:action="`{{ route('admin.variants.adjustStock', '__ID__') }}`.replace('__ID__', variantId)">
+                    @csrf
+                    <div class="mb-3">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Mode</label>
+                        <div class="flex gap-3">
+                            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                                <input type="radio" name="mode" value="delta" x-model="mode" class="form-radio h-4 w-4">
+                                Delta (Tambah/Kurang)
+                            </label>
+                            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                                <input type="radio" name="mode" value="set" x-model="mode" class="form-radio h-4 w-4">
+                                Set jumlah akhir
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="block text-sm font-medium text-gray-700 mb-1"
+                             x-text="mode === 'delta' ? 'Perubahan stok (delta)' : 'Jumlah stok target (akhir)'"></label>
+                        <input type="number"
+                               x-bind:name="mode === 'delta' ? 'delta' : 'target_stock'"
+                               x-model="mode === 'delta' ? delta : targetStock"
+                               placeholder="Masukkan angka"
+                               step="1"
+                               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                        <p class="mt-1 text-xs text-gray-500" x-text="mode === 'delta' ? 'Contoh: 10 (tambah) atau -5 (kurang)' : 'Contoh: 25 (stok akhir)'"></p>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Alasan <span class="text-red-500">*</span></label>
+                        <input type="text" name="reason" x-model="reason" required
+                               placeholder="Contoh: Koreksi stok fisik, retur, rusak"
+                               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                    </div>
+
+                    <div class="flex justify-end gap-2 pt-4 border-t border-gray-200">
+                        <button type="button" @click="close()" class="btn btn-outline">Batal</button>
+                        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+                    </div>
+                </form>
+            </div>
+        </div>
     </div>
 </x-admin.layout>

@@ -81,8 +81,8 @@ Route::middleware(['auth', 'role:admin,owner'])->prefix('admin')->name('admin.')
 
     // Variants (nested under products or standalone)
     Route::resource('variants', VariantController::class);
-    Route::post('variants/{variant}/adjust-stock', [VariantController::class, 'adjustStock'])->name('variants.adjustStock');
-    Route::get('variants/{variant}/stock-history', [VariantController::class, 'stockHistory'])->name('variants.stockHistory');
+    Route::post('variants/{variant}/adjust-stock', [VariantController::class, 'adjustStock'])->name('variants.adjustStock')->middleware('permission:stock.adjust');
+    Route::get('variants/{variant}/stock-history', [VariantController::class, 'stockHistory'])->name('variants.stockHistory')->middleware('permission:stock.view');
 
     Route::middleware('permission:payments.verify')->prefix('payments')->name('payments.')->group(function () {
         Route::get('transfers', [OrderPaymentController::class, 'pendingTransfers'])->name('transfers.index');

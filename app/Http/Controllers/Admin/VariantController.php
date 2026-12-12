@@ -9,6 +9,7 @@ use App\Models\ProductVariant;
 use App\Models\Size;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class VariantController extends Controller
 {
@@ -103,6 +104,7 @@ class VariantController extends Controller
             'price' => 'required|numeric|min:0',
             'compare_at_price' => 'nullable|numeric|min:0',
             'stock_on_hand' => 'required|integer|min:0',
+            'stock_reason' => 'sometimes|required|string|max:500',
             'low_stock_threshold' => 'nullable|integer|min:0',
             'is_active' => 'boolean',
         ]);
@@ -110,16 +112,33 @@ class VariantController extends Controller
         $validated['is_active'] = $request->boolean('is_active', true);
         $validated['low_stock_threshold'] = $validated['low_stock_threshold'] ?? 5;
 
-        // Handle stock adjustment if changed
+        // Wajibkan alasan bila stok berubah.
         $oldStock = $variant->stock_on_hand;
-        $newStock = $validated['stock_on_hand'];
+        $newStock = (int) $validated['stock_on_hand'];
+        if ($newStock !== $oldStock && empty($request->stock_reason)) {
+            throw ValidationException::withMessages([
+                'stock_reason' => 'Alasan perubahan stok wajib diisi saat stok diubah.',
+            ]);
+        }
 
-        DB::transaction(function () use ($variant, $validated, $oldStock, $newStock) {
+        // Stok tidak di-update langsung di sini agar tidak terjadi pencatatan ganda;
+        // dikurangi/tambahkan sekali melalui applyStockAdjustment di bawah.
+        unset($validated['stock_on_hand']);
+
+        DB::transaction(function () use ($variant, $validated, $oldStock, $newStock, $request) {
+            $variant = ProductVariant::where('id', $variant->id)->lockForUpdate()->first();
             $variant->update($validated);
 
             if ($newStock !== $oldStock) {
                 $delta = $newStock - $oldStock;
-                $variant->adjustStock($delta, 'Manual stock adjustment from admin', auth()->id());
+                $variant->applyStockAdjustment(
+                    $delta,
+                    $delta > 0 ? 'adjustment_in' : 'adjustment_out',
+                    $request->stock_reason,
+                    auth()->id(),
+                    'adjustment',
+                    $variant->id
+                );
             }
         });
 
@@ -141,15 +160,46 @@ class VariantController extends Controller
     // Stock adjustment
     public function adjustStock(Request $request, ProductVariant $variant)
     {
+        $this->authorize('adjust', $variant);
+
         $validated = $request->validate([
-            'delta' => 'required|integer|not_in:0',
+            'mode' => 'sometimes|in:delta,set',
+            'delta' => 'sometimes|integer|not_in:0',
+            'target_stock' => 'sometimes|integer|min:0',
             'reason' => 'required|string|max:500',
         ]);
 
+        $mode = $validated['mode'] ?? 'delta';
+
+        if ($mode === 'set') {
+            if (! $request->has('target_stock') || ! is_numeric($request->target_stock)) {
+                throw ValidationException::withMessages([
+                    'target_stock' => 'Jumlah stok target wajib diisi.',
+                ]);
+            }
+            $delta = (int) $request->target_stock - (int) $variant->stock_on_hand;
+        } else {
+            if (! $request->has('delta') || ! is_numeric($request->delta)) {
+                throw ValidationException::withMessages([
+                    'delta' => 'Perubahan stok wajib diisi.',
+                ]);
+            }
+            $delta = (int) $request->delta;
+        }
+
         try {
-            DB::transaction(function () use ($variant, $validated) {
-                $variant->adjustStock(
-                    $validated['delta'],
+            DB::transaction(function () use ($variant, $delta, $validated) {
+                $variant = ProductVariant::where('id', $variant->id)->lockForUpdate()->first();
+
+                if ($delta === 0) {
+                    throw ValidationException::withMessages([
+                        'target_stock' => 'Jumlah stok target sama dengan stok saat ini.',
+                    ]);
+                }
+
+                $variant->applyStockAdjustment(
+                    $delta,
+                    $delta > 0 ? 'adjustment_in' : 'adjustment_out',
                     $validated['reason'],
                     auth()->id(),
                     'manual_adjustment'
@@ -157,8 +207,10 @@ class VariantController extends Controller
             });
 
             return redirect()->back()->with('success', 'Stok berhasil disesuaikan.');
+        } catch (ValidationException $e) {
+            return back()->withInput()->withErrors($e->validator);
         } catch (\Exception $e) {
-            return back()->withErrors(['error' => 'Gagal menyesuaikan stok: '.$e->getMessage()]);
+            return back()->withInput()->withErrors(['error' => 'Gagal menyesuaikan stok: '.$e->getMessage()]);
         }
     }
 
