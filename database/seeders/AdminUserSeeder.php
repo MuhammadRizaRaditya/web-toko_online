@@ -55,6 +55,11 @@ class AdminUserSeeder extends Seeder
                 'email_verified_at' => now(),
             ]
         );
+
+        if (! Hash::check($demoPassword, $cashier->password)) {
+            $cashier->update(['password' => Hash::make($demoPassword)]);
+        }
+
         $cashier->assignRole('cashier');
 
         // Create test customer

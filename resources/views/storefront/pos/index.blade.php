@@ -186,7 +186,7 @@
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 @if ($posSettings->cod_enabled)
                                     <label class="flex items-center gap-3 border border-gray-200 rounded-lg p-3 cursor-pointer hover:bg-gray-50">
-                                        <input type="radio" name="payment_method" value="cod" class="text-blue-600 focus:ring-blue-500">
+                                        <input type="radio" name="payment_method" value="cod" class="text-blue-600 focus:ring-blue-500" checked>
                                         <span>
                                             <span class="block text-sm font-semibold text-gray-900">Bayar di Tempat (COD)</span>
                                             <span class="block text-xs text-gray-400">Biaya COD: Rp {{ number_format((float) $posSettings->cod_fee, 0, ',', '.') }}</span>
@@ -233,6 +233,9 @@
         const SEARCH_VARIANT_TEMPLATE = @json(route('pos.searchVariant', ['product' => '__ID__']));
         const RECORD_SALE_URL = @json(route('pos.recordSale'));
         const CSRF_TOKEN = document.querySelector('meta[name="csrf-token"]').content;
+        const IDEMPOTENCY_KEY = (window.crypto && crypto.randomUUID)
+            ? crypto.randomUUID()
+            : 'pos-' + Date.now() + '-' + Math.random().toString(36).slice(2);
 
         const COD_FEE = {{ (float) ($posSettings->cod_fee ?? 0) }};
         const SIZES = @json($sizes->map(fn ($s) => ['id' => $s->id, 'name' => $s->name]));
@@ -482,6 +485,7 @@
                 customer_address: form.customer_address.value.trim(),
                 payment_method: method,
                 notes: form.notes.value.trim() || null,
+                idempotency_key: IDEMPOTENCY_KEY,
             };
 
             if (!payload.customer_name || !payload.customer_phone || !payload.customer_address) {

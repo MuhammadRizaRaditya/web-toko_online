@@ -153,4 +153,102 @@ class PosSaleTest extends TestCase
         $this->assertEquals(105000, (float) $cod->json('order.grand_total'));
         $this->assertEquals(5000, (float) $cod->json('order.shipping_total'));
     }
+
+    public function test_pos_page_shows_payment_methods_without_existing_settings(): void
+    {
+        $cashier = $this->createUserWithRole('cashier');
+
+        $this->assertDatabaseCount('pos_settings', 0);
+
+        $this->actingAs($cashier)
+            ->get('/pos')
+            ->assertOk()
+            ->assertSee('Bayar di Tempat (COD)')
+            ->assertSee('Transfer Bank');
+
+        $this->assertDatabaseCount('pos_settings', 1);
+    }
+
+    public function test_sale_rejects_inactive_variant_and_archived_product(): void
+    {
+        $cashier = $this->createUserWithRole('cashier');
+        $variant = $this->createSaleableVariant(stock: 5, price: 100000);
+
+        $variant->update(['is_active' => false]);
+        $this->actingAs($cashier)
+            ->postJson('/pos/record-sale', $this->salePayload($variant))
+            ->assertStatus(422);
+
+        $variant->update(['is_active' => true]);
+        $variant->product->update(['status' => 'archived']);
+        $this->actingAs($cashier)
+            ->postJson('/pos/record-sale', $this->salePayload($variant))
+            ->assertStatus(422);
+
+        $variant->refresh();
+        $this->assertSame(0, $variant->stock_reserved);
+        $this->assertDatabaseCount('orders', 0);
+    }
+
+    public function test_sale_rejects_disabled_payment_method(): void
+    {
+        \App\Models\PosSetting::create([
+            'cod_enabled' => false,
+            'transfer_enabled' => true,
+            'cod_fee' => 0,
+        ]);
+
+        $cashier = $this->createUserWithRole('cashier');
+        $variant = $this->createSaleableVariant(stock: 5, price: 100000);
+
+        $this->actingAs($cashier)
+            ->postJson('/pos/record-sale', $this->salePayload($variant, method: 'cod'))
+            ->assertStatus(422);
+
+        $this->actingAs($cashier)
+            ->postJson('/pos/record-sale', $this->salePayload($variant, method: 'transfer'))
+            ->assertOk();
+
+        $variant->refresh();
+        $this->assertSame(1, $variant->stock_reserved);
+        $this->assertDatabaseCount('orders', 1);
+    }
+
+    public function test_sale_with_same_idempotency_key_creates_only_one_order(): void
+    {
+        $cashier = $this->createUserWithRole('cashier');
+        $variant = $this->createSaleableVariant(stock: 5, price: 100000);
+        $payload = $this->salePayload($variant, method: 'transfer');
+        $payload['idempotency_key'] = 'pos-retry-123';
+
+        $first = $this->actingAs($cashier)->postJson('/pos/record-sale', $payload);
+        $second = $this->actingAs($cashier)->postJson('/pos/record-sale', $payload);
+
+        $first->assertOk()->assertJsonPath('success', true);
+        $second->assertOk()->assertJsonPath('success', true);
+        $this->assertSame($first->json('order.id'), $second->json('order.id'));
+
+        $this->assertDatabaseCount('orders', 1);
+        $this->assertDatabaseCount('payments', 1);
+        $variant->refresh();
+        $this->assertSame(1, $variant->stock_reserved);
+    }
+
+    public function test_product_search_matches_sku_and_excludes_unavailable_products(): void
+    {
+        $cashier = $this->createUserWithRole('cashier');
+        $available = $this->createSaleableVariant(stock: 3, price: 100000);
+        $soldOut = $this->createSaleableVariant(stock: 0, price: 100000);
+
+        $this->actingAs($cashier)
+            ->getJson('/pos/search-products?q='.urlencode($available->sku))
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.id', $available->product_id);
+
+        $this->actingAs($cashier)
+            ->getJson('/pos/search-products?q='.urlencode($soldOut->sku))
+            ->assertOk()
+            ->assertJsonCount(0);
+    }
 }
